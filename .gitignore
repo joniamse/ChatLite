@@ -1,0 +1,14 @@
+# Compilación
+bin/
+obj/
+publish/
+dist/
+*.user
+.vs/
+.vscode/
+.idea/
+
+# Nunca subir datos de prueba ni claves
+.env
+*.key
+chatlite-pruebas/
