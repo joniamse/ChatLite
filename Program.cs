@@ -9,7 +9,9 @@ static class Program
         string mutexName = @"Local\ChatLite.SingleInstance" + suffix;
         string showEventName = @"Local\ChatLite.Show" + suffix;
         string exitEventName = @"Local\ChatLite.Exit" + suffix;
+        string openEventName = @"Local\ChatLite.Open" + suffix;
         bool exitRequest = args.Any(a => a.Equals("--exit", StringComparison.OrdinalIgnoreCase));
+        string? openLink = GetOpenLink(args);
 
         using var mutex = new Mutex(false, mutexName);
         bool isFirst;
@@ -22,6 +24,18 @@ static class Program
             // (guardando todo) y esperar a que termine. Devuelve 0 si se cerró.
             if (exitRequest)
                 return RequestExitAndWait(mutex, exitEventName);
+
+            // Un link de WhatsApp: se le pasa a la que ya está abierta para que lo abra.
+            if (openLink != null && LinkInbox.Put(openLink))
+            {
+                try
+                {
+                    using var ev = EventWaitHandle.OpenExisting(openEventName);
+                    ev.Set();
+                    return 0;
+                }
+                catch { }
+            }
 
             // Segunda apertura: se le pide a la que ya está abierta que se muestre.
             try
@@ -41,10 +55,16 @@ static class Program
 
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, showEventName);
         using var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, exitEventName);
+        using var openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, openEventName);
 
         ApplicationConfiguration.Initialize();
-        bool startInTray = args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
-        var form = new MainForm(startInTray);
+        bool startInTray = openLink == null && args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        var form = new MainForm(startInTray, openLink);
+
+        ThreadPool.RegisterWaitForSingleObject(openEvent, (_, _) =>
+        {
+            try { form.BeginInvoke(form.ProcessLinkInbox); } catch { }
+        }, null, Timeout.Infinite, false);
 
         ThreadPool.RegisterWaitForSingleObject(showEvent, (_, _) =>
         {
@@ -62,6 +82,19 @@ static class Program
         form.WaitForBrowserExit(TimeSpan.FromSeconds(20));
         mutex.ReleaseMutex();
         return 0;
+    }
+
+    /// <summary>"--open link" (así lo llama Windows al tocar un link whatsapp://) o un link suelto.</summary>
+    static string? GetOpenLink(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].Equals("--open", StringComparison.OrdinalIgnoreCase))
+                return i + 1 < args.Length ? args[i + 1] : null;
+            if (WhatsAppLinks.ToWebUrl(args[i]) != null)
+                return args[i];
+        }
+        return null;
     }
 
     static int RequestExitAndWait(Mutex mutex, string exitEventName)

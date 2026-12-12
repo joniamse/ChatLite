@@ -54,6 +54,9 @@
 - **Cada chat guarda sus sugerencias** mientras la app está abierta.
 - **Funciona con tu propia cuenta de Claude** (de Anthropic). Cuesta centavos de dólar por mes. [Cómo activarlas →](docs/sugerencias-ia.md)
 
+### 🔗 Abre los links de WhatsApp
+¿Tocás un link de "Escribinos por WhatsApp" en una página, o tu sistema te arma links para recordar turnos o enviar presupuestos? ChatLite abre ese chat directamente, **con el mensaje ya escrito**, en la cuenta que elijas. Vos lo revisás y lo enviás.
+
 ### 🌙 Se ve como tu WhatsApp
 Modo oscuro o claro: ChatLite copia automáticamente el tema que uses en WhatsApp.
 
@@ -86,6 +89,7 @@ ChatLite te avisa cuando hay una versión nueva y la instala con un clic, **sin 
 | Pedir sugerencias de respuesta | Abrí un chat y tocá el destello **✦** |
 | Explicarle a la IA cómo responder en una cuenta | Clic derecho sobre la cuenta → **Instrucciones para la IA…** |
 | Silenciar o activar el sonido | Tocá el parlante 🔊 |
+| Elegir con qué cuenta se abren los links de WhatsApp | Clic derecho en el ícono de la bandeja → **Cuenta para links de WhatsApp…** |
 | Iniciar con Windows, configurar la IA o buscar actualizaciones | Clic derecho en el ícono de ChatLite, en la bandeja del sistema (al lado del reloj) |
 | Salir del todo | Clic derecho en el ícono de la bandeja → **Salir** |
 
@@ -112,6 +116,9 @@ No. La suscripción Pro es para usar Claude en claude.ai; las apps como ChatLite
 
 **¿Puedo hacer llamadas o videollamadas?**
 No. ChatLite usa WhatsApp Web, que no permite llamadas.
+
+**Toco un link de WhatsApp en el navegador y no se abre ChatLite.**
+La primera vez, el navegador te pregunta si querés abrir el link con ChatLite: tocá **Abrir** (y, si querés, tildá "permitir siempre"). Si tenés instalado WhatsApp Desktop, puede que Windows siga usándolo: entrá a *Configuración* → *Aplicaciones* → *Aplicaciones predeterminadas*, buscá **WHATSAPP** y elegí ChatLite.
 
 **¿Cuántas cuentas puedo tener?**
 Las que quieras. Cada cuenta abierta usa algo de memoria, pero las que no estás mirando descansan.

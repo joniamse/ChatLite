@@ -56,6 +56,17 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Check: WantDeskto
 [Registry]
 ; Inicio con Windows: lo puede activar el instalador o la propia app; se quita al desinstalar.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#AppName}"; Flags: uninsdeletevalue dontcreatekey
+; ChatLite como app que abre los links de WhatsApp (whatsapp://). La app también lo registra al
+; abrirse; acá queda anotado para borrarlo al desinstalar.
+Root: HKCU; Subkey: "Software\Classes\ChatLite.whatsapp"; ValueType: string; ValueName: ""; ValueData: "Link de WhatsApp"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ChatLite.whatsapp"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\ChatLite.whatsapp\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKCU; Subkey: "Software\Classes\ChatLite.whatsapp\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --open ""%1"""
+Root: HKCU; Subkey: "Software\{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Todas tus cuentas de WhatsApp en una sola ventana."
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\URLAssociations"; ValueType: string; ValueName: "whatsapp"; ValueData: "ChatLite.whatsapp"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\{#AppName}\Capabilities"; Flags: uninsdeletevalue
 
 [UninstallDelete]
 Type: files; Name: "{autodesktop}\{#AppName}.lnk"
@@ -199,9 +210,15 @@ end;
 // así una reinstalación las encuentra intactas.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  DataDir, LegacyDataDir: String;
+  DataDir, LegacyDataDir, LinkCommand: String;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
+
+  // El protocolo whatsapp:// se borra solo si lo abría ChatLite (no se toca el de otra app).
+  if RegQueryStringValue(HKCU, 'Software\Classes\whatsapp\shell\open\command', '', LinkCommand) and
+     (Pos('chatlite.exe', Lowercase(LinkCommand)) > 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\whatsapp');
+
   DataDir := ExpandConstant('{localappdata}\{#AppName}');
   LegacyDataDir := ExpandConstant('{localappdata}\{#LegacyName}');
   if not DirExists(DataDir) and not DirExists(LegacyDataDir) then Exit;

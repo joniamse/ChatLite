@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.4.0
+- **Abre los links de WhatsApp**: los links `wa.me`, `api.whatsapp.com`, `whatsapp://` e invitaciones a grupos abren el chat en ChatLite, con el mensaje ya escrito si el link trae uno (nunca se envía solo).
+- Con varias cuentas, ChatLite pregunta con cuál abrir el link y permite dejar una fija (menú de la bandeja → "Cuenta para links de WhatsApp…").
+- Los links de WhatsApp que tocás dentro de un chat también se abren en la misma cuenta.
+- Si ya tenés un chat con ese número, se abre al instante sin recargar WhatsApp. Solo recarga si es un número nuevo o si no está seguro de cuál es el chat.
+
 ## 1.3.0
 - **Nuevo nombre: ChatLite** (antes WhatsLite). Al instalar encima, reemplaza la versión anterior y conserva las cuentas, la clave de IA y las preferencias.
 - **Aviso de actualizaciones**: ChatLite revisa una vez por día si hay una versión nueva y la instala con un clic.

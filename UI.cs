@@ -223,6 +223,61 @@ sealed class SidebarButton : Control
     }
 }
 
+/// <summary>Pregunta con qué cuenta abrir un link de WhatsApp.</summary>
+static class AccountPicker
+{
+    public static (Account? Account, bool Remember) Ask(IWin32Window owner, IReadOnlyList<Account> accounts,
+        Account? preselected, bool rememberChecked)
+    {
+        int rowH = 30;
+        using var f = new Form
+        {
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96F, 96F),
+            Text = "Abrir link de WhatsApp",
+            Font = new Font("Segoe UI", 9f),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+            ClientSize = new Size(360, 120 + rowH * accounts.Count),
+        };
+        var lbl = new Label { Left = 14, Top = 12, Width = 332, Height = 22, Text = "¿Con qué cuenta querés abrir este chat?" };
+        f.Controls.Add(lbl);
+
+        var radios = new List<RadioButton>();
+        for (int i = 0; i < accounts.Count; i++)
+        {
+            var rb = new RadioButton
+            {
+                Left = 22, Top = 40 + i * rowH, Width = 320, Height = 26, Text = accounts[i].Name,
+                Checked = accounts[i] == preselected || (preselected == null && i == 0),
+            };
+            radios.Add(rb);
+            f.Controls.Add(rb);
+        }
+
+        int y = 44 + accounts.Count * rowH;
+        var remember = new CheckBox
+        {
+            Left = 14, Top = y, Width = 332, Height = 24, Checked = rememberChecked,
+            Text = "Usar siempre esta cuenta para los links de WhatsApp",
+        };
+        var ok = new Button { Text = "Abrir", DialogResult = DialogResult.OK, Left = 186, Top = y + 34, Width = 78, Height = 28 };
+        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Left = 270, Top = y + 34, Width = 78, Height = 28 };
+        f.Controls.AddRange(new Control[] { remember, ok, cancel });
+        f.AcceptButton = ok;
+        f.CancelButton = cancel;
+        // Si el foco cae en la primera opción, Windows la marca sola: se lo damos a la ya elegida.
+        f.ActiveControl = radios.FirstOrDefault(r => r.Checked) ?? (Control)ok;
+
+        if (f.ShowDialog(owner) != DialogResult.OK) return (null, false);
+        int idx = radios.FindIndex(r => r.Checked);
+        return idx < 0 ? (null, false) : (accounts[idx], remember.Checked);
+    }
+}
+
 static class Prompt
 {
     public static string? Ask(IWin32Window owner, string title, string label, string initial)

@@ -25,6 +25,8 @@ public sealed class AppSettings
     public string? SelectedId { get; set; }
     public bool TrayHintShown { get; set; }
     public bool Muted { get; set; }
+    /// <summary>Cuenta con la que se abren los links de WhatsApp (null: preguntar cada vez).</summary>
+    public string? LinkAccountId { get; set; }
     /// <summary>Cuentas quitadas cuyos datos todavía hay que borrar del disco.</summary>
     public List<string> PendingDeletes { get; set; } = new();
 

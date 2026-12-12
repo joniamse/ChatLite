@@ -13,7 +13,7 @@
     <Product>ChatLite</Product>
     <AssemblyTitle>ChatLite</AssemblyTitle>
     <Description>Cliente liviano y multicuenta de WhatsApp Web</Description>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
     <!-- WFO1000: controles propios sin diseñador. MSB3277: el paquete WebView2 trae también la variante WPF. -->
     <NoWarn>$(NoWarn);WFO1000;MSB3277</NoWarn>

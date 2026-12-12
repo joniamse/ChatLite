@@ -19,6 +19,10 @@ public sealed partial class MainForm : Form
     const string WhatsAppUrl = "https://web.whatsapp.com/";
 
     readonly bool startInTray;
+    string? pendingLink;   // link de WhatsApp a abrir cuando terminen de cargar las cuentas
+    bool initDone;
+    bool choosingLinkAccount;
+    string? linkWhileChoosing;
     readonly AppSettings settings;
     readonly Panel sidebar = new();
     readonly FlowLayoutPanel accountList = new();
@@ -55,9 +59,10 @@ public sealed partial class MainForm : Form
     string? lastNotifiedAccountId;
     CoreWebView2Notification? lastNotification;
 
-    public MainForm(bool startInTray)
+    public MainForm(bool startInTray, string? initialLink = null)
     {
         this.startInTray = startInTray;
+        pendingLink = initialLink;
         settings = AppSettings.Load();
         if (settings.RecoverAccounts())
             settings.Save();
@@ -283,6 +288,7 @@ public sealed partial class MainForm : Form
         menu.Items.Add(muteMenuItem);
         menu.Items.Add("Configurar IA…", null, (_, _) => { ShowFromTray(); ShowAiSettings(); });
         menu.Items.Add("Buscar actualizaciones", null, (_, _) => { ShowFromTray(); _ = CheckForUpdatesAsync(manual: true); });
+        menu.Items.Add("Cuenta para links de WhatsApp…", null, (_, _) => { ShowFromTray(); ChooseLinkAccountFromMenu(); });
         var startup = new ToolStripMenuItem("Iniciar con Windows") { CheckOnClick = true };
         startup.Click += (_, _) =>
         {
@@ -425,6 +431,14 @@ public sealed partial class MainForm : Form
             updateTimer.Start();
         }
 
+        // ChatLite como app que abre los links de WhatsApp (whatsapp://).
+        _ = Task.Run(WhatsAppLinks.RegisterProtocol);
+
+        initDone = true;
+        string? link = pendingLink ?? LinkInbox.TakeLatest();
+        pendingLink = null;
+        if (link != null) await OpenWhatsAppLinkAsync(link, null);
+
 #if DEBUG
         // Solo en pruebas (nunca en el instalador): muestra el panel con sugerencias de ejemplo.
         // CHATLITE_DEMO_SUGGESTIONS=1: abre el panel. Si además la cuenta abierta tiene cargada la
@@ -533,11 +547,18 @@ public sealed partial class MainForm : Form
         core.NewWindowRequested += (_, a) =>
         {
             a.Handled = true;
-            OpenExternal(a.Uri);
+            // Un link de WhatsApp (wa.me, api.whatsapp.com, invitación a grupo) se abre en la misma cuenta.
+            if (WhatsAppLinks.IsDeepLink(a.Uri)) _ = OpenWhatsAppLinkAsync(a.Uri, view);
+            else OpenExternal(a.Uri);
         };
         core.NavigationStarting += (_, a) =>
         {
-            if (!IsWhatsAppUrl(a.Uri))
+            if (WhatsAppLinks.IsDeepLink(a.Uri))
+            {
+                a.Cancel = true;
+                _ = OpenWhatsAppLinkAsync(a.Uri, view);
+            }
+            else if (!IsWhatsAppUrl(a.Uri))
             {
                 a.Cancel = true;
                 OpenExternal(a.Uri);
@@ -674,6 +695,7 @@ public sealed partial class MainForm : Form
         int index = views.IndexOf(view);
         views.Remove(view);
         settings.Accounts.Remove(view.Account);
+        if (settings.LinkAccountId == view.Account.Id) settings.LinkAccountId = null;
         // WebView2 borra la carpeta recién al cerrarse; si la app se cierra de golpe quedaría.
         // Se anota para borrarla en el próximo inicio (y para no "recuperarla" por error).
         if (!settings.PendingDeletes.Contains(view.Account.Id))
@@ -692,6 +714,128 @@ public sealed partial class MainForm : Form
         settings.Save();
         UpdateEmptyState();
         UpdateUnreadTotals();
+    }
+
+    // ---------- Links de WhatsApp ----------
+
+    /// <summary>Links que llegaron desde otra apertura de ChatLite (por ejemplo, un link whatsapp:// del navegador).</summary>
+    public void ProcessLinkInbox()
+    {
+        string? link = LinkInbox.TakeLatest();
+        if (link == null) return;
+        if (!initDone) { pendingLink = link; return; }
+        _ = OpenWhatsAppLinkAsync(link, null);
+    }
+
+    /// <summary>
+    /// Abre el chat del link en ChatLite (con el mensaje ya escrito, si trae uno). Nunca envía nada:
+    /// el usuario revisa el mensaje y aprieta Enter.
+    /// </summary>
+    async Task OpenWhatsAppLinkAsync(string link, AccountView? inAccount)
+    {
+        string? url = WhatsAppLinks.ToWebUrl(link);
+        if (url == null)
+        {
+            if (inAccount == null) OpenExternal(link);
+            return;
+        }
+
+        ShowFromTray();
+        var view = inAccount;
+        if (view == null)
+        {
+            // Si ya se está preguntando la cuenta, el link nuevo reemplaza al anterior.
+            if (choosingLinkAccount) { linkWhileChoosing = link; return; }
+            choosingLinkAccount = true;
+            try { view = ChooseLinkAccount(); }
+            finally { choosingLinkAccount = false; }
+            if (linkWhileChoosing != null)
+            {
+                url = WhatsAppLinks.ToWebUrl(linkWhileChoosing) ?? url;
+                linkWhileChoosing = null;
+            }
+        }
+        if (view == null || view.Web.IsDisposed) return;
+
+        Select(view);
+        if (!view.Ready) await InitWebAsync(view);
+        if (!view.Ready) return;
+        var core = view.Web.CoreWebView2;
+
+        // Lo rápido: si ya hay un chat con ese número, abrirlo con el buscador, sin recargar WhatsApp.
+        if (WhatsAppLinks.TryGetSend(url, out string phone, out string text))
+        {
+            string result;
+            try { result = await WhatsAppDom.TryOpenChatByPhoneAsync(core, phone); }
+            catch { result = "error"; }
+            if (result == "ok" && (text.Length == 0 || await WhatsAppDom.InsertAsync(core, text)))
+            {
+                LogLinkResult("abierto sin recargar");
+                view.Web.Focus();
+                Activate();
+                return;
+            }
+            LogLinkResult("recarga (" + (result == "ok" ? "no se pudo pegar el mensaje" : result) + ")");
+        }
+
+        // Lo seguro: WhatsApp Web abre el chat al cargar la dirección (recarga la página).
+        try { core.Navigate(url); } catch { }
+        Activate();
+#if DEBUG
+        if (AppSettings.IsCustomRoot)
+            File.AppendAllText(Path.Combine(AppSettings.Root, "debug-links.txt"), $"{view.Account.Name} | {url}\n");
+#endif
+    }
+
+    /// <summary>
+    /// Diagnóstico mínimo de cómo se abrió cada link (sin números, nombres ni mensajes), para poder
+    /// ajustar la búsqueda si WhatsApp cambia su página. Guarda solo las últimas 100 líneas.
+    /// </summary>
+    static void LogLinkResult(string result)
+    {
+        try
+        {
+            string path = Path.Combine(AppSettings.Root, "links.log");
+            var lines = File.Exists(path) ? File.ReadAllLines(path).TakeLast(99).ToList() : new List<string>();
+            lines.Add($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {result}");
+            File.WriteAllLines(path, lines);
+        }
+        catch { }
+    }
+
+    /// <summary>Con varias cuentas, pregunta con cuál abrir el link (salvo que el usuario haya elegido una fija).</summary>
+    AccountView? ChooseLinkAccount()
+    {
+        if (views.Count == 0) return null;
+        if (views.Count == 1) return views[0];
+        var saved = views.FirstOrDefault(v => v.Account.Id == settings.LinkAccountId);
+        if (saved != null) return saved;
+
+        var (account, remember) = AccountPicker.Ask(this, views.Select(v => v.Account).ToList(),
+            current?.Account, rememberChecked: false);
+        if (account == null) return null;
+        if (remember)
+        {
+            settings.LinkAccountId = account.Id;
+            settings.Save();
+        }
+        return views.FirstOrDefault(v => v.Account == account);
+    }
+
+    void ChooseLinkAccountFromMenu()
+    {
+        if (views.Count < 2)
+        {
+            MessageBox.Show(this, "Con una sola cuenta, los links de WhatsApp se abren siempre en esa cuenta.",
+                "ChatLite", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var saved = views.FirstOrDefault(v => v.Account.Id == settings.LinkAccountId)?.Account;
+        var (account, remember) = AccountPicker.Ask(this, views.Select(v => v.Account).ToList(),
+            saved ?? current?.Account, rememberChecked: saved != null);
+        if (account == null) return;
+        settings.LinkAccountId = remember ? account.Id : null;
+        settings.Save();
     }
 
     // ---------- Actualizaciones ----------

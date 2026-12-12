@@ -122,4 +122,150 @@ static class WhatsAppDom
         string raw = await core.ExecuteScriptAsync(script);
         return JsonSerializer.Deserialize<string>(raw) == "ok";
     }
+
+    // ---------- Abrir un chat por número sin recargar WhatsApp Web ----------
+    // Usa el buscador de chats como lo haría el usuario: escribe el número, y si aparece un único
+    // chat o contacto, lo abre. Si hay dudas (ninguno, varios o un número distinto), devuelve un
+    // motivo y quien llama recarga WhatsApp Web con el link, que es lo seguro.
+
+    const string SearchBoxJs = """
+        (() => {
+          const side = document.querySelector('#side');
+          if (!side) return null;
+          return side.querySelector('input[type="text"], input[role="textbox"], [contenteditable="true"][role="textbox"], [contenteditable="true"]');
+        })()
+        """;
+
+    const string TypeSearchTemplate = """
+        ((q) => {
+          const box = __BOX__;
+          if (!box) return document.querySelector('#side') ? 'nobox' : 'noside';
+          box.focus();
+          if (box.tagName === 'INPUT') {
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            set.call(box, q);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            document.execCommand('selectAll', false, null);
+            if (q) document.execCommand('insertText', false, q); else document.execCommand('delete', false, null);
+          }
+          return 'ok';
+        })(__Q__)
+        """;
+
+    // Resultados del buscador: títulos de chats/contactos, sin la sección de mensajes encontrados.
+    const string ReadResultsJs = """
+        (() => {
+          const pane = document.querySelector('#pane-side') || document.querySelector('#side');
+          if (!pane) return JSON.stringify([]);
+          let section = 'chats';
+          const titles = [];
+          const walker = document.createTreeWalker(pane, NodeFilter.SHOW_ELEMENT);
+          let n;
+          while ((n = walker.nextNode())) {
+            if (n.children.length === 0) {
+              const t = (n.textContent || '').trim();
+              if (/^(mensajes|messages)$/i.test(t)) section = 'messages';
+              else if (/^(chats|contactos|contacts|grupos|groups)$/i.test(t)) section = 'chats';
+            }
+            const role = n.getAttribute('role');
+            if (section === 'chats' && (role === 'listitem' || role === 'row' || n.hasAttribute('aria-selected'))) {
+              const s = n.querySelector('span[title]');
+              const title = s ? s.getAttribute('title') : '';
+              if (title && !titles.includes(title)) titles.push(title);
+            }
+          }
+          return JSON.stringify(titles);
+        })()
+        """;
+
+    const string ClickResultTemplate = """
+        ((title) => {
+          const pane = document.querySelector('#pane-side') || document.querySelector('#side');
+          const span = pane && [...pane.querySelectorAll('span[title]')].find(s => s.getAttribute('title') === title);
+          if (!span) return 'norow';
+          const row = span.closest('[role="listitem"], [role="row"], [aria-selected]') || span;
+          const target = row.querySelector('[tabindex]') || row;
+          for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+            target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+          return 'ok';
+        })(__T__)
+        """;
+
+    static string Digits(string s) => new(s.Where(char.IsAsciiDigit).ToArray());
+
+    static async Task<string> Exec(CoreWebView2 core, string script) =>
+        JsonSerializer.Deserialize<string>(await core.ExecuteScriptAsync(script)) ?? "";
+
+    static Task<string> TypeSearch(CoreWebView2 core, string q) =>
+        Exec(core, TypeSearchTemplate.Replace("__BOX__", SearchBoxJs).Replace("__Q__", JsonSerializer.Serialize(q)));
+
+    static async Task<List<string>> ReadResults(CoreWebView2 core)
+    {
+        string json = await Exec(core, ReadResultsJs);
+        return JsonSerializer.Deserialize<List<string>>(json) ?? new();
+    }
+
+    /// <summary>Espera a que los resultados del buscador dejen de cambiar (máximo ~3 segundos).</summary>
+    static async Task<List<string>> WaitResults(CoreWebView2 core)
+    {
+        await Task.Delay(500);
+        var last = await ReadResults(core);
+        for (int i = 0; i < 10; i++)
+        {
+            await Task.Delay(250);
+            var now = await ReadResults(core);
+            if (now.SequenceEqual(last)) return now;
+            last = now;
+        }
+        return last;
+    }
+
+    /// <summary>
+    /// Intenta abrir el chat con ese número sin recargar. Devuelve "ok" si quedó abierto el chat correcto;
+    /// si no, un motivo (y no deja nada a medias: el buscador queda vacío).
+    /// </summary>
+    public static async Task<string> TryOpenChatByPhoneAsync(CoreWebView2 core, string phoneDigits)
+    {
+        phoneDigits = Digits(phoneDigits);
+        if (phoneDigits.Length < 8) return "numero-corto";
+
+        // ¿Ya está abierto ese chat? (un número no agendado se muestra como título)
+        var state = await ReadChatStateAsync(core);
+        if (Digits(state.Title) == phoneDigits) return "ok";
+
+        var queries = new List<string> { phoneDigits };
+        if (phoneDigits.Length > 10) queries.Add(phoneDigits[^10..]); // sin código de país
+
+        string reason = "sin-resultados";
+        foreach (string q in queries)
+        {
+            string typed = await TypeSearch(core, q);
+            if (typed != "ok") return typed == "noside" ? "whatsapp-no-listo" : "sin-buscador";
+
+            var results = await WaitResults(core);
+            if (results.Count > 1) { reason = "varios-resultados"; break; }
+            if (results.Count == 0) continue;
+
+            string title = results[0];
+            await Exec(core, ClickResultTemplate.Replace("__T__", JsonSerializer.Serialize(title)));
+            for (int i = 0; i < 20; i++)
+            {
+                state = await ReadChatStateAsync(core);
+                if (state.Title == title) break;
+                await Task.Delay(150);
+            }
+            await TypeSearch(core, ""); // deja el buscador vacío, como estaba
+
+            if (state.Title != title) return "no-se-abrio";
+            // Si el título es un número (contacto no agendado), tiene que ser el mismo del link.
+            string titleDigits = Digits(state.Title);
+            if (titleDigits.Length >= 8 && !phoneDigits.EndsWith(titleDigits) && !titleDigits.EndsWith(phoneDigits[^Math.Min(10, phoneDigits.Length)..]))
+                return "numero-distinto";
+            return "ok";
+        }
+
+        await TypeSearch(core, "");
+        return reason;
+    }
 }
